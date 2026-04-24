@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="EcoTrack Garbage Monitoring System — Real-time IoT dashboard for smart waste management in Hyderabad." />
+    <title>EcoTrack — Garbage Monitoring Dashboard</title>
+
+    <!-- Stylesheet -->
+    <link rel="stylesheet" href="/static/style.css" />
+
+    <!-- Leaflet.js CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+
+<div class="app-wrapper">
+
+    <!-- ═══════════ SIDEBAR ═══════════ -->
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-logo">
+            <div class="logo-icon">♻️</div>
+            <div>
+                <h1>EcoTrack</h1>
+                <div class="subtitle">Garbage Monitoring</div>
+            </div>
+        </div>
+
+        <div class="stat-card total" id="card-total">
+            <div class="stat-label">Total Bins</div>
+            <div class="stat-value" id="total-bins">0</div>
+            <div class="stat-desc">Registered smart bins</div>
+        </div>
+
+        <div class="stat-card critical" id="card-critical">
+            <div class="stat-label">Critical Alerts</div>
+            <div class="stat-value" id="critical-alerts">0</div>
+            <div class="stat-desc">Bins at full capacity</div>
+        </div>
+
+        <div class="stat-card ok" id="card-ok">
+            <div class="stat-label">Bins OK</div>
+            <div class="stat-value" id="ok-bins">0</div>
+            <div class="stat-desc">Operating normally</div>
+        </div>
+
+        <div class="sidebar-status">
+            <div class="pulse-dot"></div>
+            System Online — Auto-refresh 5 s
+        </div>
+    </aside>
+
+    <!-- ═══════════ MAIN CONTENT ═══════════ -->
+    <main class="main-content">
+
+        <!-- Header -->
+        <header class="page-header" id="page-header">
+            <h2>📡 Live Dashboard</h2>
+            <div class="timestamp" id="last-updated">Last updated: —</div>
+        </header>
+
+        <!-- Map -->
+        <section class="map-panel" id="map-panel">
+            <div class="panel-header">
+                <span class="dot"></span>
+                Live Bin Locations — Hyderabad
+            </div>
+            <div id="map"></div>
+        </section>
+
+        <!-- Table -->
+        <section class="table-panel" id="table-panel">
+            <div class="panel-header">
+                <div class="title-group">
+                    <span>📋</span>
+                    Bin Status Overview
+                </div>
+                <span class="refresh-badge">⟳ Auto-refresh</span>
+            </div>
+            <div class="table-scroll">
+                <table id="bin-table">
+                    <thead>
+                        <tr>
+                            <th>Bin ID</th>
+                            <th>Fill Level</th>
+                            <th>Status</th>
+                            <th>Latitude</th>
+                            <th>Longitude</th>
+                            <th>Filled At</th>
+                            <th>Last Seen</th>
+                        </tr>
+                    </thead>
+                    <tbody id="bin-table-body">
+                        <tr><td colspan="7" style="text-align:center;color:#64748b;padding:32px;">Loading bin data…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+</div>
+
+<!-- ═══════════ JAVASCRIPT ═══════════ -->
+<script>
+// ── Leaflet Map Setup ────────────────────────
+const map = L.map('map', {
+    zoomControl: true,
+    attributionControl: false
+}).setView([17.3850, 78.4867], 12);
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19
+}).addTo(map);
+
+// Layer group for markers (so we can clear & redraw)
+let markerLayer = L.layerGroup().addTo(map);
+
+/**
+ * Choose a marker color based on fill-level percentage.
+ */
+function getMarkerColor(level) {
+    if (level >= 80) return '#ef4444';   // Red
+    if (level >= 50) return '#f59e0b';   // Amber
+    return '#10b981';                     // Green
+}
+
+/**
+ * Create a circular Leaflet divIcon with the given color.
+ */
+function createIcon(color) {
+    return L.divIcon({
+        className: '',
+        html: `<div style="
+            width:18px;height:18px;
+            background:${color};
+            border:3px solid rgba(255,255,255,0.85);
+            border-radius:50%;
+            box-shadow:0 0 10px ${color}88;
+        "></div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+    });
+}
+
+/**
+ * Build the fill-level bar HTML.
+ */
+function fillBarHTML(level) {
+    let cls = 'green';
+    if (level >= 80) cls = 'red';
+    else if (level >= 50) cls = 'amber';
+    return `
+        <div class="fill-bar-container">
+            <div class="fill-bar-track">
+                <div class="fill-bar-fill ${cls}" style="width:${level}%"></div>
+            </div>
+            <span>${level}%</span>
+        </div>`;
+}
+
+/**
+ * Format the filled_at column.
+ */
+function filledAtHTML(val) {
+    if (!val || val === 'Cleared') {
+        return '<span class="cleared-label">Cleared</span>';
+    }
+    return `<span class="filled-time">🔴 ${val}</span>`;
+}
+
+/**
+ * Fetch bin data from the backend and update the UI.
+ */
+async function refreshDashboard() {
+    try {
+        const res  = await fetch('/api/bins');
+        const bins = await res.json();
+
+        // ── Update sidebar stats ──
+        const total    = bins.length;
+        const critical = bins.filter(b => b.status === 'Full').length;
+        const ok       = total - critical;
+
+        document.getElementById('total-bins').textContent      = total;
+        document.getElementById('critical-alerts').textContent = critical;
+        document.getElementById('ok-bins').textContent         = ok;
+
+        // ── Update timestamp ──
+        const now = new Date();
+        document.getElementById('last-updated').textContent =
+            'Last updated: ' + now.toLocaleTimeString();
+
+        // ── Rebuild map markers ──
+        markerLayer.clearLayers();
+        bins.forEach(bin => {
+            const color = getMarkerColor(bin.fill_level);
+            const marker = L.marker([bin.latitude, bin.longitude], {
+                icon: createIcon(color)
+            });
+            marker.bindPopup(`
+                <div class="popup-title">${bin.bin_id}</div>
+                <div class="popup-detail">Fill: <span>${bin.fill_level}%</span></div>
+                <div class="popup-detail">Status: <span>${bin.status}</span></div>
+            `);
+            markerLayer.addLayer(marker);
+        });
+
+        // ── Rebuild table ──
+        const tbody = document.getElementById('bin-table-body');
+        if (bins.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;padding:32px;">No bins registered yet.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = bins.map(bin => `
+            <tr>
+                <td><strong>${bin.bin_id}</strong></td>
+                <td>${fillBarHTML(bin.fill_level)}</td>
+                <td><span class="status-badge ${bin.status === 'Full' ? 'full' : 'ok'}">${bin.status}</span></td>
+                <td>${bin.latitude.toFixed(4)}</td>
+                <td>${bin.longitude.toFixed(4)}</td>
+                <td>${filledAtHTML(bin.filled_at)}</td>
+                <td>${bin.last_seen || '—'}</td>
+            </tr>
+        `).join('');
+
+    } catch (err) {
+        console.error('Dashboard refresh failed:', err);
+    }
+}
+
+// ── Initial load + auto-refresh every 5 seconds ──
+refreshDashboard();
+setInterval(refreshDashboard, 5000);
+</script>
+
+</body>
+</html>
