@@ -12,10 +12,11 @@ CORS(app)
 
 # ── MySQL Configuration ─────────────────────
 DB_CONFIG = {
-    "host": "localhost",
+    "host": "turntable.proxy.rlwy.net",
     "user": "root",
-    "password": "Sunny@0401",        # ← Set your MySQL root password here
-    "database": "garbage_db"
+    "password": "wigeiceyGBCjmgrSrkGlCmwUNAILaudU",        # ← Set your MySQL root password here
+    "database": "railway",
+    "port":20756
 }
 
 
